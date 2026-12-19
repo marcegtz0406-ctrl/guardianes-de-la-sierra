@@ -1772,7 +1772,7 @@ function actualizarEtiquetas(){
   const cam = camera.getWorldPosition(tmpV2);
   for(const a of agarrables){
     if(a.estado==='atraer' || (a.estado==='sel' && a.tTomado === undefined)) a.tTomado = T;
-    const ver = a.estado==='sel' || a.estado==='atraer' || (a.estado==='mano' && T - (a.tTomado ?? T) < 2.5) || (a.estado==='vuelo' && a.tipo==='basura');
+    const ver = a.estado==='sel' || a.estado==='atraer' || (a.estado==='mano' && T - (a.tTomado ?? T) < 2.5) || ((a.estado==='vuelo' || a.estado==='dirigido') && a.tipo==='basura');
     if(!ver){ if(a.etq) a.etq.mesh.visible = false; continue; }
     const L = etiquetaDe(a); if(!L) continue;
     L.mesh.visible = true; L.mesh.position.copy(a.o.position).add(tmpV.set(0, a.tipo==='arbolito' ? 0.6 : a.tipo==='regadera' ? 0.2 : 0.16, 0)); L.mesh.lookAt(cam);
@@ -1847,6 +1847,17 @@ function aterrizar(a){
 let regando = false, sonidoAgua = null;
 function actualizarAgarrables(dt){
   for(const a of agarrables){
+    if(a.estado==='dirigido'){
+      a.t += dt; const k = Math.min(1, a.t/a.durVuelo);
+      a.o.position.lerpVectors(a.desde, a.destino, k); a.o.position.y += Math.sin(Math.PI*k)*0.55;
+      a.o.rotation.x += a.spin.x*dt; a.o.rotation.y += a.spin.y*dt; a.o.rotation.z += a.spin.z*dt;
+      if(k >= 1){
+        if(a.meta.bote){ a.estado = 'vuelo'; a.vel.set(0,0,0); entraEnBote(a, a.meta.bote); }
+        else if(a.meta.hoyo){ if(!a.meta.hoyo.arbolito) plantar(a, a.meta.hoyo); else volverAMesa(a); }
+        else { a.estado = 'vuelo'; a.vel.set(0,-1,0); }
+      }
+      continue;
+    }
     if(a.estado==='sel'){
       a.t += dt; const k = easeOutCubic(Math.min(1, a.t/0.25));
       a.o.position.copy(a.base); a.o.position.y += k*(a.tipo==='arbolito' ? 0.18 : 0.32) + Math.sin(a.t*4)*0.025;
@@ -2178,12 +2189,11 @@ function seleccionar(a, m){
   a.base = a.o.position.clone(); a.rotBase = a.o.rotation.y; a.tTomado = T;
   sAgarrar(); vibrar(m.src, 0.4, 40);
 }
-function lanzarA(a, dest, m){
-  const p0 = a.o.position, dx = dest.x-p0.x, dz = dest.z-p0.z, dist = Math.hypot(dx, dz);
-  const tt = clamp(dist/3, 0.4, 0.9);
-  a.vel.set(dx/tt, (dest.y - p0.y + 0.5*GRAV*tt*tt)/tt, dz/tt);
-  a.spin.set((Math.random()-0.5)*5, (Math.random()-0.5)*5, (Math.random()-0.5)*5);
-  a.estado = 'vuelo'; a.prevY = p0.y; a.ultMano = m;
+function lanzarA(a, dest, m, meta = {}){
+  const p0 = a.o.position.clone(), dist = Math.hypot(dest.x-p0.x, dest.z-p0.z);
+  a.estado = 'dirigido'; a.t = 0; a.desde = p0; a.destino = new THREE.Vector3(dest.x, dest.y, dest.z);
+  a.durVuelo = clamp(dist/3.2, 0.45, 0.85); a.meta = meta; a.ultMano = m;
+  a.spin.set((Math.random()-0.5)*6, (Math.random()-0.5)*6, (Math.random()-0.5)*6);
   if(a.anillo) a.anillo.visible = false;
   if(seleccion === a) seleccion = null;
   tono(300, 700, 0.18, 'sine', 0.07); vibrar(m.src, 0.3, 30);
@@ -2249,13 +2259,13 @@ function accionApuntar(m){
   if(r.id==='separar' && seleccion && !(hit && (hit.object.userData.bote || hit.object.userData.ag))){
     let mejor = null, mejorAng = THREE.MathUtils.degToRad(40);
     for(const b of botes){ const v = b.position.clone().add(new THREE.Vector3(0,0.5,0)).sub(ray.ray.origin).normalize(); const ang = v.angleTo(ray.ray.direction); if(ang < mejorAng){ mejorAng = ang; mejor = b; } }
-    if(mejor){ lanzarA(seleccion, { x:mejor.position.x, y:0.95, z:mejor.position.z }, m); return; }
+    if(mejor){ lanzarA(seleccion, { x:mejor.position.x, y:0.85, z:mejor.position.z }, m, { bote: mejor }); return; }
   }
   if(!hit || hit.distance > 12){ deseleccionar(); return; }
   const o = hit.object;
   if(r.id==='separar'){
     if(o.userData.ag && disponible(o.userData.ag)){ seleccionar(o.userData.ag, m); return; }
-    if(o.userData.bote && seleccion){ const b = o.userData.bote; lanzarA(seleccion, { x:b.position.x, y:0.95, z:b.position.z }, m); return; }
+    if(o.userData.bote && seleccion){ const b = o.userData.bote; lanzarA(seleccion, { x:b.position.x, y:0.85, z:b.position.z }, m, { bote: b }); return; }
   } else if(r.id==='sembrar'){
     const ag0 = o.userData.ag;
     if(ag0 && ag0.tipo==='regadera' && disponible(ag0)){ for(const mm of [...manos, manoPantalla]) if(mm.sostiene === ag0) mm.sostiene = null; tomar(m, ag0); return; }
@@ -2265,7 +2275,7 @@ function accionApuntar(m){
     if(ag && disponible(ag)){ seleccionar(ag, m); return; }
     const h = o.userData.hoyo;
     if(h){
-      if(!h.arbolito && seleccion && seleccion.tipo==='arbolito'){ lanzarA(seleccion, { x:h.pos.x, y:0.08, z:h.pos.z }, m); return; }
+      if(!h.arbolito && seleccion && seleccion.tipo==='arbolito'){ lanzarA(seleccion, { x:h.pos.x, y:0.0, z:h.pos.z }, m, { hoyo: h }); return; }
       if(h.arbolito && !h.crecido){ iniciarRiego(h, m); return; }
     }
   }
