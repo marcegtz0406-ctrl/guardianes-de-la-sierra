@@ -66,14 +66,14 @@ const DUR = { foto: 4, intro: 4, final: 10 }; // segundos (foto = cada foto en g
 // Rondas del juego (dur = segundos de juego de cada ronda, sin contar las instrucciones)
 const RONDAS = [
   { id: 'separar', dur: 37, acento: '#ffd166', titulo: 'Separa la basura',
-    instr: 'Apunta a la basura y mantén apretado el gatillo para agarrarla. Lánzala al bote correcto: VERDE orgánico, GRIS inorgánico.',
-    pista: 'Agarra con el gatillo y lanza: verde = orgánico · gris = inorgánico' },
+    instr: 'Apunta a una basura y presiona el gatillo para tomarla. Luego apunta al bote correcto y presiona otra vez: VERDE orgánico, GRIS inorgánico.',
+    pista: 'Apunta y presiona: basura → bote (verde orgánico · gris inorgánico)' },
   { id: 'sembrar', dur: 35, acento: '#5cff7a', titulo: 'Siembra y riega',
-    instr: 'Agarra un arbolito de la mesa y suéltalo sobre un hoyo. Luego toma la regadera y apúntala hacia la planta para regarla.',
-    pista: 'Arbolito al hoyo · luego la regadera apuntando a la planta' },
+    instr: 'Apunta a un arbolito de la mesa y presiona el gatillo; luego apunta a un hoyo y presiona. Después apunta a la planta y presiona para regarla.',
+    pista: 'Arbolito → hoyo · luego apunta a la planta y presiona para regar' },
   { id: 'semillas', dur: 18, acento: '#f4a261', titulo: 'Bombas de semillas',
-    instr: 'Tienes 4 bombas de semillas. Aprieta el gatillo para tomar una y lánzala con fuerza hacia la sierra. ¡Haz que florezca!',
-    pista: 'Aprieta el gatillo, mueve el brazo y suelta para lanzar' },
+    instr: 'Tienes 4 bombas de semillas. Apunta a la sierra: verás un círculo donde caerá. Presiona el gatillo para lanzarla. ¡Haz que florezca!',
+    pista: 'Apunta a la sierra y presiona el gatillo' },
 ];
 
 // Túnel del tiempo: en orden de aparición. "sepia" = true para fotos en blanco y negro.
@@ -1528,7 +1528,8 @@ const AGUA = (()=>{
   dummy.scale.set(0,0,0); dummy.updateMatrix(); for(let i=0;i<n;i++) mesh.setMatrixAt(i, dummy.matrix);
   return { mesh, ps, sig:0 };
 })();
-function emitirAgua(origen, dir, dt){
+function emitirAgua(origenIn, dir, dt){
+  const origen = origenIn.clone();
   const nNew = Math.ceil(dt*160);
   for(let k=0;k<nNew;k++){
     const q = AGUA.ps[AGUA.sig]; AGUA.sig = (AGUA.sig+1) % AGUA.ps.length;
@@ -1607,6 +1608,7 @@ function limpiarRonda(){
   if(rondaGrupo){ juego.remove(rondaGrupo); }
   agarrables.forEach(a=>{ if(a.etq){ scene.remove(a.etq.mesh); a.etq.tex.dispose(); } });
   rondaGrupo = new THREE.Group(); juego.add(rondaGrupo);
+  seleccion = null; if(typeof terminarRiego === 'function' && riegoActivo) terminarRiego();
   agarrables = []; botes = []; mesas = []; finPendiente = -1; bombasUsadas = 0; sonidoRiego(false); regando = false;
 }
 function limpiarJuego(){
@@ -1650,7 +1652,9 @@ function iniciarRonda(i){
       const prog = new THREE.Mesh(new THREE.RingGeometry(0.1,0.14,32,1,Math.PI/2,0.001), new THREE.MeshBasicMaterial({ color:0x5cc8ff, side:THREE.DoubleSide, toneMapped:false })); prog.position.y = 1.0; prog.visible = false; g.add(prog);
       const gota = new THREE.Mesh(new THREE.SphereGeometry(0.05,12,10), new THREE.MeshBasicMaterial({ color:0x5cc8ff, toneMapped:false })); gota.scale.set(0.6,0.8,0.6); gota.position.y = 0.75; gota.visible = false; g.add(gota);
       aparecer(g, 0.1*k);
-      return { g, pos: g.position, ring, prog, gota, arbolito: null, agua: 0, crecido: false, tipo };
+      const hit = new THREE.Mesh(G_HIT, M_HIT); hit.scale.set(0.45, 0.35, 0.45); hit.position.y = 0.15; g.add(hit);
+      const obj = { g, pos: g.position, ring, prog, gota, hit, arbolito: null, agua: 0, crecido: false, tipo }; hit.userData.hoyo = obj;
+      return obj;
     });
     const homes = [[-0.2,-0.08],[0,0.1],[0.2,-0.08]];
     homes.forEach(([dx,dz],k)=>{
@@ -1663,8 +1667,7 @@ function iniciarRonda(i){
     const reg = modeloRegadera();
     const homeR = new THREE.Vector3(0, 0.825+0.09, 0).add(mesaB.position);
     reg.position.copy(homeR); reg.rotation.y = -0.15 + Math.PI/2;
-    const aR = nuevoAgarrable(reg, 'regadera', { nombre:'Regadera', estado:'mesa', hitR: 0.2, hitY: 0, colorAnillo: 0x5cc8ff, anilloEsc: 0.5, anilloY: -0.085 });
-    aR.home = homeR.clone(); aR.homeRot = reg.rotation.clone(); aparecer(reg, 0.4);
+    rondaGrupo.add(reg); aparecer(reg, 0.4);
   }
   dibujarPanel(panel, { etiqueta: `Ronda ${i+1} de ${RONDAS.length}`, titulo: r.titulo, cuerpo: r.instr, acento: r.acento });
   panel.mesh.visible = true;
@@ -1704,7 +1707,7 @@ function entraEnBote(a, b){
   }
 }
 function plantar(a, h){
-  a.estado = 'plantado'; h.arbolito = a; a.anillo && (a.anillo.visible = false);
+  a.estado = 'plantado'; h.arbolito = a; a.hoyo = h; a.anillo && (a.anillo.visible = false);
   a.o.rotation.set(0,0,0); a.o.position.set(h.pos.x, -0.05, h.pos.z);
   h.ring.visible = false; h.gota.visible = true; h.prog.visible = true;
   sPlantar(); vibrar(a.ultMano?.src, 0.6, 70);
@@ -1767,8 +1770,8 @@ function etiquetaDe(a){
 function actualizarEtiquetas(){
   const cam = camera.getWorldPosition(tmpV2);
   for(const a of agarrables){
-    if(a.estado==='atraer') a.tTomado = T;
-    const ver = a.estado==='atraer' || (a.estado==='mano' && T - (a.tTomado ?? T) < 2.5) || (a.estado==='vuelo' && a.tipo==='basura');
+    if(a.estado==='atraer' || (a.estado==='sel' && a.tTomado === undefined)) a.tTomado = T;
+    const ver = a.estado==='sel' || a.estado==='atraer' || (a.estado==='mano' && T - (a.tTomado ?? T) < 2.5) || (a.estado==='vuelo' && a.tipo==='basura');
     if(!ver){ if(a.etq) a.etq.mesh.visible = false; continue; }
     const L = etiquetaDe(a); if(!L) continue;
     L.mesh.visible = true; L.mesh.position.copy(a.o.position).add(tmpV.set(0, a.tipo==='arbolito' ? 0.6 : a.tipo==='regadera' ? 0.2 : 0.16, 0)); L.mesh.lookAt(cam);
@@ -1843,6 +1846,12 @@ function aterrizar(a){
 let regando = false, sonidoAgua = null;
 function actualizarAgarrables(dt){
   for(const a of agarrables){
+    if(a.estado==='sel'){
+      a.t += dt; const k = easeOutCubic(Math.min(1, a.t/0.25));
+      a.o.position.copy(a.base); a.o.position.y += k*(a.tipo==='arbolito' ? 0.18 : 0.32) + Math.sin(a.t*4)*0.025;
+      a.o.rotation.y = a.rotBase + a.t*1.2;
+      continue;
+    }
     if(a.estado==='atraer'){
       a.t += dt/0.2; puntoSostener(a.mano, a, tmpV);
       a.o.position.lerpVectors(a.desde, tmpV, easeOutCubic(Math.min(1, a.t)));
@@ -2112,9 +2121,9 @@ function onPress(m){
   if(fadeObj) return;
   if(estado==='espera'){ transicion(()=>entrar('tunel')); return; }
   if(estado==='final' && tEstado > 4){ avanzar(); return; }
-  if(estado==='juego') agarrar(m);
+  if(estado==='juego') accionApuntar(m);
 }
-function onRelease(m){ if(estado==='juego' && m.sostiene) soltar(m); }
+function onRelease(m){}
 
 // ---------- modo pantalla (para probar en PC) ----------
 let modoPantalla = false, mouseAbajo = false;
@@ -2130,51 +2139,151 @@ renderer.domElement.addEventListener('pointermove', e=>{
 });
 renderer.domElement.addEventListener('pointerup', ()=>{ mouseAbajo = false; if(arrastre && arrastre.mov < 8) clicPantalla(performance.now() - arrastre.t0); arrastre = null; });
 addEventListener('keydown', e=>{ if(e.key==='n' || e.key==='N') avanzar(); if((e.key==='r'||e.key==='R') && manoPantalla.sostiene) soltar(manoPantalla); });
-function clicPantalla(duracion = 0){
+function clicPantalla(){
   const m = manoPantalla;
-  if(estado!=='juego' || fase!=='jugar'){ onPress(m); return; }
-  if(RD().id==='semillas'){
-    agarrar(m); if(!m.sostiene) return; ray.setFromCamera(mouse, camera);
-    const v = ray.ray.direction.clone().multiplyScalar(12).add(new THREE.Vector3(0,3,0));
-    soltar(m, v); return;
-  }
-  if(!m.sostiene){ agarrar(m); return; }
-  const a = m.sostiene; if(a.estado!=='mano') return;
-  if(a.tipo==='regadera'){ if(duracion < 300) soltar(m); return; }
-  ray.setFromCamera(mouse, camera);
-  const objs = [...botes.map(b=>b.userData.hit), ...hoyos.map(h=>h.g)];
-  const h = ray.intersectObjects(objs, true)[0];
-  let destino = null;
-  if(h){ let o = h.object; while(o && !o.userData.bote && !hoyos.some(x=>x.g===o)) o = o.parent; if(o){ const q = o.userData.bote || o; destino = { x:q.position.x, z:q.position.z, y: o.userData.bote ? 0.95 : 0.08 }; } }
-  if(destino){
-    const p0 = a.o.position, dx = destino.x-p0.x, dz = destino.z-p0.z, tt = clamp(Math.hypot(dx,dz)/3, 0.35, 0.9);
-    soltar(m, new THREE.Vector3(dx/tt, (destino.y - p0.y + 0.5*GRAV*tt*tt)/tt, dz/tt));
-  } else soltar(m, ray.ray.direction.clone().multiplyScalar(4));
+  if(estado==='juego' && fase==='jugar'){ accionApuntar(m); return; }
+  onPress(m);
 }
 
-function actualizarPunteros(){
-  const enJuego = estado==='juego' && fase==='jugar';
-  const cand = enJuego && RD().id!=='semillas' ? agarrables.filter(disponible) : [];
-  agarrables.forEach(a=>a.hover = false);
-  const targets = cand.map(a=>a.hit);
-  for(const c of controles){
-    const m = c.userData.mano, { linea, punta } = c.userData;
-    linea.visible = !!m.src && !m.sostiene;
-    punta.visible = false;
-    if(!m.src || m.sostiene) continue;
-    let d = 3;
-    if(targets.length){
-      rayDesde(c);
-      const h = ray.intersectObjects(targets, false)[0];
-      if(h && h.distance < 9){ d = h.distance; punta.position.copy(h.point); punta.visible = true; h.object.userData.ag.hover = true; }
-    }
-    linea.scale.z = d;
+// ---------- interacción "apunta y presiona" (sin lanzar con el brazo) ----------
+let seleccion = null, riegoActivo = null;
+function ponerRayo(m){ if(m.pantalla) ray.setFromCamera(mouse, camera); else rayDesde(m.c); }
+function objetivosRayo(){
+  const r = RD(); if(!r) return [];
+  if(r.id==='separar') return [...agarrables.filter(disponible).map(a=>a.hit), ...(seleccion ? botes.map(b=>b.userData.hit) : [])];
+  if(r.id==='sembrar') return [...agarrables.filter(a=>disponible(a) || a.estado==='plantado').map(a=>a.hit), ...hoyos.map(h=>h.hit)];
+  return [];
+}
+function impactoTerreno(){
+  const o = ray.ray.origin, d = ray.ray.direction;
+  if(d.y > 0.25) return null;
+  for(let t=0.3; t<160; t+=0.35 + t*0.015){
+    const x = o.x + d.x*t, y = o.y + d.y*t, z = o.z + d.z*t, r = Math.hypot(x,z);
+    const gy = r < 7.9 ? 0 : altura(x, z);
+    if(y <= gy) return new THREE.Vector3(x, gy, z);
   }
-  if(modoPantalla && mouseDentro && targets.length && !manoPantalla.sostiene){
-    ray.setFromCamera(mouse, camera);
-    const h = ray.intersectObjects(targets, false)[0];
-    if(h) h.object.userData.ag.hover = true;
-    renderer.domElement.style.cursor = h ? 'pointer' : 'grab';
+  // apuntando al horizonte: la bomba cae a unos 25 m en esa dirección
+  const h = Math.hypot(d.x, d.z) || 1, x = o.x + d.x/h*25, z = o.z + d.z/h*25;
+  return new THREE.Vector3(x, altura(x, z), z);
+}
+function deseleccionar(){
+  if(!seleccion) return;
+  const a = seleccion; seleccion = null;
+  if(a.estado==='sel'){ a.estado = a.estadoPrevio; a.o.position.copy(a.base); a.o.rotation.y = a.rotBase; if(a.anillo) a.anillo.visible = true; }
+}
+function seleccionar(a, m){
+  deseleccionar();
+  seleccion = a; a.estadoPrevio = a.estado; a.estado = 'sel'; a.t = 0; a.ultMano = m;
+  a.base = a.o.position.clone(); a.rotBase = a.o.rotation.y; a.tTomado = T;
+  sAgarrar(); vibrar(m.src, 0.4, 40);
+}
+function lanzarA(a, dest, m){
+  const p0 = a.o.position, dx = dest.x-p0.x, dz = dest.z-p0.z, dist = Math.hypot(dx, dz);
+  const tt = clamp(dist/3, 0.4, 0.9);
+  a.vel.set(dx/tt, (dest.y - p0.y + 0.5*GRAV*tt*tt)/tt, dz/tt);
+  a.spin.set((Math.random()-0.5)*5, (Math.random()-0.5)*5, (Math.random()-0.5)*5);
+  a.estado = 'vuelo'; a.prevY = p0.y; a.ultMano = m;
+  if(a.anillo) a.anillo.visible = false;
+  if(seleccion === a) seleccion = null;
+  tono(300, 700, 0.18, 'sine', 0.07); vibrar(m.src, 0.3, 30);
+}
+function lanzarSemilla(m, punto){
+  if(bombasUsadas >= BOMBAS) return;
+  bombasUsadas++;
+  const origen = m.pantalla ? m.pos.clone() : (rayDesde(m.c), ray.ray.origin.clone());
+  const o = modeloSemilla(); o.position.copy(origen);
+  const a = nuevoAgarrable(o, 'semilla', { anillo:false, hitR: 0.05, hitY: 0 });
+  const dx = punto.x-origen.x, dz = punto.z-origen.z, dist = Math.hypot(dx, dz), tt = clamp(dist/11, 0.55, 1.7);
+  a.vel.set(dx/tt, (punto.y - origen.y + 0.5*GRAV*tt*tt)/tt, dz/tt);
+  a.spin.set(4, 3, 2); a.estado = 'vuelo'; a.prevY = origen.y; a.ultMano = m;
+  sAgarrar(); tono(220, 520, 0.35, 'sine', 0.07); vibrar(m.src, 0.5, 50);
+}
+function iniciarRiego(h, m){
+  if(riegoActivo || !h.arbolito || h.crecido) return;
+  const reg = modeloRegadera();
+  const hacia = new THREE.Vector3(-h.pos.x, 0, -h.pos.z).normalize();
+  reg.position.copy(h.pos).addScaledVector(hacia, 0.38).add(new THREE.Vector3(0, 0.72, 0));
+  const objetivo = h.pos.clone().add(new THREE.Vector3(0, 0.3, 0));
+  reg.lookAt(reg.position.clone().multiplyScalar(2).sub(objetivo));
+  reg.userData.esc = 1.05; juego.add(reg); aparecer(reg);
+  h.gota.visible = false;
+  riegoActivo = { h, reg, m, objetivo };
+  sonidoRiego(true); regando = true;
+}
+function terminarRiego(){
+  if(!riegoActivo) return;
+  const { reg } = riegoActivo;
+  anims.push({ tipo:'escala', o:reg, t:0, dur:0.3, de:reg.scale.x, a:0.0001, fin:()=>{ reg.parent && reg.parent.remove(reg); } });
+  riegoActivo = null; sonidoRiego(false); regando = false;
+}
+function actualizarRiegoAuto(dt){
+  if(!riegoActivo) return;
+  const { h, reg, m, objetivo } = riegoActivo;
+  if(!h.arbolito || h.crecido){ terminarRiego(); return; }
+  const boq = reg.localToWorld(reg.userData.boquilla.clone());
+  const dir = objetivo.clone().sub(boq).normalize();
+  emitirAgua(boq, dir, dt);
+  h.agua += dt;
+  const k = clamp(h.agua/2.0, 0, 1);
+  h.prog.geometry.dispose(); h.prog.geometry = new THREE.RingGeometry(0.1, 0.14, 32, 1, Math.PI/2, Math.max(0.001, k*Math.PI*2));
+  h.arbolito.o.scale.setScalar(1 + k*0.5);
+  if(Math.random() < 0.25) vibrar(m && m.src, 0.1, 20);
+  if(h.agua >= 2.0){ crecerHoyo(h); terminarRiego(); }
+}
+function accionApuntar(m){
+  if(estado!=='juego' || fase!=='jugar') return;
+  const r = RD();
+  ponerRayo(m);
+  if(r.id==='semillas'){ const p = impactoTerreno(); if(p) lanzarSemilla(m, p); return; }
+  const hit = ray.intersectObjects(objetivosRayo(), false)[0];
+  if(!hit || hit.distance > 12){ deseleccionar(); return; }
+  const o = hit.object;
+  if(r.id==='separar'){
+    if(o.userData.ag && disponible(o.userData.ag)){ seleccionar(o.userData.ag, m); return; }
+    if(o.userData.bote && seleccion){ const b = o.userData.bote; lanzarA(seleccion, { x:b.position.x, y:0.95, z:b.position.z }, m); return; }
+  } else if(r.id==='sembrar'){
+    const ag = o.userData.ag;
+    if(ag && ag.estado==='plantado' && ag.hoyo){ iniciarRiego(ag.hoyo, m); return; }
+    if(ag && disponible(ag)){ seleccionar(ag, m); return; }
+    const h = o.userData.hoyo;
+    if(h){
+      if(!h.arbolito && seleccion && seleccion.tipo==='arbolito'){ lanzarA(seleccion, { x:h.pos.x, y:0.08, z:h.pos.z }, m); return; }
+      if(h.arbolito && !h.crecido){ iniciarRiego(h, m); return; }
+    }
+  }
+}
+// marcadores de puntería para las bombas de semillas
+const marcadores = new Map();
+function marcadorDe(m){
+  if(!marcadores.has(m)){
+    const g = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.4, 40).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }));
+    const c = new THREE.Mesh(new THREE.CircleGeometry(0.1, 20).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({ color: 0x8f0a36, toneMapped: false })); c.position.y = 0.01; g.add(c);
+    g.renderOrder = 20; g.visible = false; scene.add(g); marcadores.set(m, g);
+  }
+  return marcadores.get(m);
+}
+function actualizarPunteros(){
+  const enJuego = estado==='juego' && fase==='jugar', r = enJuego ? RD() : null;
+  agarrables.forEach(a=>a.hover = false);
+  const targets = enJuego ? objetivosRayo() : [];
+  const todas = [...manos.filter(m=>m.src), ...(modoPantalla ? [manoPantalla] : [])];
+  for(const m of [...manos, manoPantalla]){ const mk = marcadores.get(m); if(mk) mk.visible = false; }
+  for(const m of todas){
+    const linea = m.c && m.c.userData.linea, punta = m.c && m.c.userData.punta;
+    if(punta) punta.visible = false;
+    if(linea) linea.visible = true;
+    if(m.pantalla && !mouseDentro) continue;
+    ponerRayo(m);
+    let d = 3;
+    if(r && r.id==='semillas' && bombasUsadas < BOMBAS){
+      const p = impactoTerreno();
+      if(p){ const mk = marcadorDe(m); mk.visible = true; mk.position.copy(p).add(tmpV.set(0,0.05,0)); mk.scale.setScalar(1 + p.distanceTo(ray.ray.origin)*0.05); d = Math.min(d, 2.5); }
+    } else if(targets.length){
+      const h = ray.intersectObjects(targets, false)[0];
+      if(h && h.distance < 12){ d = h.distance; if(punta){ punta.position.copy(h.point); punta.visible = true; } if(h.object.userData.ag) h.object.userData.ag.hover = true; }
+    }
+    if(linea) linea.scale.z = d;
+    if(m.pantalla) renderer.domElement.style.cursor = 'crosshair';
   }
 }
 
@@ -2196,7 +2305,7 @@ renderer.setAnimationLoop(()=>{
   if(modoPantalla) actualizarMano(manoPantalla, T);
   actualizarFade(dt);
   actualizarEstado(dt);
-  if(estado==='juego'){ actualizarAgarrables(dt); actualizarRiego(dt); actualizarEtiquetas(); }
+  if(estado==='juego'){ actualizarAgarrables(dt); actualizarRiegoAuto(dt); actualizarEtiquetas(); }
   actualizarPunteros();
   actualizarAnims(dt);
   actualizarBrotes(dt);
